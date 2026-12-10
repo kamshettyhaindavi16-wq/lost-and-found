@@ -21,13 +21,18 @@
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background-color: #f8fafc; color: #0f172a; }
     .fade-in { animation: fadeIn 0.2s ease-in-out; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    body.text-large { font-size: 18px; }
+    body.high-contrast { background-color: #000000 !important; color: #ffffff !important; }
+    body.high-contrast .bg-white { background-color: #111827 !important; color: #ffffff !important; border-color: #38bdf8 !important; }
+    body.high-contrast .text-slate-600, body.high-contrast .text-slate-500, body.high-contrast .text-navy-900 { color: #f8fafc !important; }
+    *:focus-visible { outline: 3px solid #14b8a6 !important; outline-offset: 2px; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
   <div id="app" class="flex-1 flex flex-col"></div>
 
   <!-- Auth Modal -->
-  <div id="auth-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 fade-in">
       <div class="flex justify-between items-center mb-4">
         <h2 id="auth-modal-title" class="text-xl font-bold text-navy-900">Sign In</h2>
@@ -68,9 +73,10 @@
   </div>
 
   <!-- Toast Container -->
-  <div id="toast-container" class="fixed bottom-5 right-5 z-50 space-y-2"></div>
+  <div id="toast-container" aria-live="polite" class="fixed bottom-5 right-5 z-50 space-y-2"></div>
 
   <script src="db.js"></script>
+  <script src="security.js"></script>
   <script src="ai-engine.js"></script>
   <script src="app.js"></script>
 </body>

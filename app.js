@@ -2,13 +2,29 @@
 
 let state = {
   db: loadDB(),
-  currentUser: JSON.parse(localStorage.getItem('lfd_current_user') || 'null'),
+  currentUser: Security.getSession(),
   currentPage: 'landing',
   activeMatchId: null,
   authMode: 'login',
   reportSearch: '',
-  reportFilter: 'All'
+  reportFilter: 'All',
+  largeText: false,
+  highContrast: false
 };
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeAuthModal();
+});
+
+function toggleLargeText() {
+  state.largeText = !state.largeText;
+  document.body.classList.toggle('text-large', state.largeText);
+}
+
+function toggleHighContrast() {
+  state.highContrast = !state.highContrast;
+  document.body.classList.toggle('high-contrast', state.highContrast);
+}
 
 function persist() {
   saveDB(state.db);
@@ -53,7 +69,7 @@ function quickLogin(role) {
   const user = state.db.users.find(u => u.role === role);
   if (!user) return;
   state.currentUser = user;
-  localStorage.setItem('lfd_current_user', JSON.stringify(user));
+  Security.createSession(user);
   closeAuthModal();
   showToast(`Signed in as ${user.name} (${role})`, 'success');
   navigate(role === 'admin' ? 'admin' : role === 'staff' ? 'staff' : 'dashboard');
@@ -93,7 +109,7 @@ function handleAuthSubmit(e) {
 
 function logout() {
   state.currentUser = null;
-  localStorage.removeItem('lfd_current_user');
+  Security.clearSession();
   navigate('landing');
 }
 
@@ -139,6 +155,8 @@ function renderNavbar() {
             <button onclick="navigate('notifications')" class="relative p-2 rounded-lg hover:bg-navy-800" title="Notifications">
               🔔 ${unread > 0 ? `<span class="absolute -top-0.5 -right-0.5 bg-teal-500 text-navy-900 text-[10px] font-bold px-1.5 rounded-full">${unread}</span>` : ''}
             </button>
+            <button onclick="toggleLargeText()" aria-label="Toggle large text" class="px-2 py-1 rounded bg-navy-800 hover:bg-navy-700 text-xs" title="Toggle Large Text">A+</button>
+            <button onclick="toggleHighContrast()" aria-label="Toggle high contrast mode" class="px-2 py-1 rounded bg-navy-800 hover:bg-navy-700 text-xs" title="High Contrast">◐</button>
             <button onclick="logout()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">Logout</button>
           ` : `
             <button onclick="openAuthModal('login')" class="px-4 py-1.5 rounded-lg hover:bg-navy-800 font-medium">Sign In</button>
@@ -394,23 +412,33 @@ function readImageFile(inputEl, cb) {
 
 function handleLostSubmit(e) {
   e.preventDefault();
-  readImageFile(document.getElementById('lost-img'), (imgData) => {
+  const fileInput = document.getElementById('lost-img');
+  const fileCheck = Security.validateImageFile(fileInput.files && fileInput.files[0]);
+  if (!fileCheck.valid) {
+    showToast(fileCheck.error, 'error');
+    return;
+  }
+  readImageFile(fileInput, (imgData) => {
     const item = {
       id: uid('l'),
       userId: state.currentUser.id,
-      itemName: document.getElementById('lost-name').value.trim(),
+      itemName: Security.sanitizeText(document.getElementById('lost-name').value, 100),
       category: document.getElementById('lost-cat').value,
-      description: document.getElementById('lost-desc').value.trim(),
+      description: Security.sanitizeText(document.getElementById('lost-desc').value, 500),
       lostLocation: document.getElementById('lost-loc').value,
       lostDate: document.getElementById('lost-date').value,
       lostTime: document.getElementById('lost-time').value,
-      distinguishingFeatures: document.getElementById('lost-priv').value.trim(),
+      distinguishingFeatures: Security.sanitizeText(document.getElementById('lost-priv').value, 300),
       imageUrl: imgData,
       aiDescription: '',
       aiTags: [],
       status: 'Report Submitted',
       createdAt: new Date().toISOString()
     };
+    const dupes = AIEngine.detectDuplicateReport(state.db, 'lost', item);
+    if (dupes.length > 0) {
+      showToast(`Note: ${dupes.length} similar lost report(s) already exist.`, 'warning');
+    }
     AIEngine.runLostItemAgent(state.db, item);
     AIEngine.runImageIntelligenceAgent(state.db, item, 'lost');
     state.db.lost_items.unshift(item);
@@ -579,6 +607,14 @@ function renderVerify() {
 
 function handleVerifySubmit(e, matchId) {
   e.preventDefault();
+  if (Security.checkRepeatedClaim(state.db, matchId, state.currentUser.id)) {
+    showToast('Multiple failed verification attempts detected. Flagged for Admin Review.', 'error');
+    const m = state.db.ai_matches.find(x => x.id === matchId);
+    if (m) m.status = 'Under Admin Review';
+    persist();
+    navigate('my-reports');
+    return;
+  }
   const formData = new FormData(e.target);
   const answers = {};
   for (const [k, v] of formData.entries()) answers[k] = v;

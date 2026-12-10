@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Automated Test Suite — The Lost & Found Detective</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 p-8 font-sans">
+  <div class="max-w-4xl mx-auto">
+    <h1 class="text-2xl font-bold text-slate-900 mb-2">Automated Test Suite &amp; QA Report</h1>
+    <p class="text-sm text-slate-500 mb-6">Unit, Security, AI Matching, and End-to-End Workflow Tests</p>
+    <div id="summary" class="grid grid-cols-4 gap-4 mb-6"></div>
+    <div id="results" class="space-y-2"></div>
+  </div>
+
+  <script src="db.js"></script>
+  <script src="security.js"></script>
+  <script src="ai-engine.js"></script>
+  <script>
+    const tests = [];
+    function test(name, fn) {
+      const t0 = performance.now();
+      try {
+        fn();
+        tests.push({ name, passed: true, ms: (performance.now() - t0).toFixed(2) });
+      } catch (err) {
+        tests.push({ name, passed: false, error: err.message, ms: (performance.now() - t0).toFixed(2) });
+      }
+    }
+    function assert(cond, msg) { if (!cond) throw new Error(msg || 'Assertion failed'); }
+
+    // 1. Security Tests
+    test('Security: XSS sanitization escapes script tags', () => {
+      const out = Security.sanitizeText('<script>alert(1)<\/script>');
+      assert(!out.includes('<script>'), 'Script tag was not escaped');
+    });
+
+    test('Security: Rejects non-image file upload', () => {
+      const res = Security.validateImageFile({ type: 'application/x-msdownload', size: 100, name: 'malware.exe' });
+      assert(!res.valid, 'Should reject .exe');
+    });
+
+    test('Security: Rejects oversized image (>5MB)', () => {
+      const res = Security.validateImageFile({ type: 'image/png', size: 6 * 1024 * 1024, name: 'huge.png' });
+      assert(!res.valid, 'Should reject >5MB');
+    });
+
+    // 2. AI Matching & Problem-Solving Tests
+    test('AI Engine: Weighted match score is high for identical category/color/location', () => {
+      const lost = { category: 'Electronics', aiTags: ['black', 'headphones'], lostLocation: 'Main Library', lostDate: '2026-12-09' };
+      const found = { category: 'Electronics', aiTags: ['black', 'headphones'], foundLocation: 'Main Library', foundDate: '2026-12-09' };
+      const { score, reasons } = AIEngine.calculateMatchScore(lost, found);
+      assert(score >= 85, `Expected >=85, got ${score}`);
+      assert(reasons.length >= 3, 'Expected >=3 match reasons');
+    });
+
+    test('AI Engine: Duplicate report detection finds similar existing item', () => {
+      const db = resetDB();
+      const dupes = AIEngine.detectDuplicateReport(db, 'lost', {
+        itemName: 'Sony Wireless Headphones',
+        category: 'Electronics',
+        description: 'Black wireless headphones'
+      });
+      assert(dupes.length >= 1, 'Expected duplicate detection to flag existing headphones');
+    });
+
+    test('AI Engine: Natural Language Chatbot extracts category and location', () => {
+      const parsed = AIEngine.parseChatbotReport('I lost my blue backpack near the library yesterday');
+      assert(parsed.category === 'Bags', `Expected Bags, got ${parsed.category}`);
+      assert(parsed.lostLocation === 'Main Library', `Expected Main Library, got ${parsed.lostLocation}`);
+    });
+
+    // 3. End-to-End Workflow Test
+    test('E2E: Lost -> Found -> Match -> Verify -> Staff Handover -> Recovered', () => {
+      const db = resetDB();
+      const lost = {
+        id: 'test_l1', userId: 'u1', itemName: 'Teal Water Bottle', category: 'Accessories',
+        description: 'Teal insulated bottle', lostLocation: 'Student Union', lostDate: '2026-12-10',
+        distinguishingFeatures: 'Dragon sticker on bottom', aiTags: [], status: 'Report Submitted', createdAt: new Date().toISOString()
+      };
+      AIEngine.runLostItemAgent(db, lost);
+      AIEngine.runImageIntelligenceAgent(db, lost, 'lost');
+      db.lost_items.push(lost);
+
+      const found = {
+        id: 'test_f1', userId: 'u2', category: 'Accessories',
+        visualDescription: 'Teal insulated water bottle', foundLocation: 'Student Union', foundDate: '2026-12-10',
+        additionalObservations: 'Dragon sticker on bottom', aiTags: [], status: 'Report Submitted', createdAt: new Date().toISOString()
+      };
+      AIEngine.runFoundItemAgent(db, found);
+      AIEngine.runImageIntelligenceAgent(db, found, 'found');
+      db.found_items.push(found);
+
+      const matches = AIEngine.runMatchingAgent(db);
+      assert(matches.length >= 1, 'Expected match to be created');
+      const m = matches[0];
+
+      const vr = AIEngine.evaluateVerification(db, m.id, 'u1', { q1: 'Dragon sticker on bottom' });
+      assert(vr.passed, 'Expected verification to pass');
+
+      AIEngine.confirmHandover(db, m.id, 'u4', 'Handed over');
+      assert(m.status === 'Successfully Recovered', 'Expected Successfully Recovered');
+    });
+
+    const passed = tests.filter(t => t.passed).length;
+    const failed = tests.length - passed;
+    document.getElementById('summary').innerHTML = `
+      <div class="bg-white p-4 rounded-xl border"><div class="text-xs text-slate-500">Total Tests</div><div class="text-2xl font-bold">${tests.length}</div></div>
+      <div class="bg-white p-4 rounded-xl border"><div class="text-xs text-slate-500">Passed</div><div class="text-2xl font-bold text-emerald-600">${passed}</div></div>
+      <div class="bg-white p-4 rounded-xl border"><div class="text-xs text-slate-500">Failed</div><div class="text-2xl font-bold text-rose-600">${failed}</div></div>
+      <div class="bg-white p-4 rounded-xl border"><div class="text-xs text-slate-500">Pass Rate</div><div class="text-2xl font-bold text-teal-600">${Math.round((passed/tests.length)*100)}%</div></div>
+    `;
+    document.getElementById('results').innerHTML = tests.map(t => `
+      <div class="p-3 rounded-xl border ${t.passed ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'} flex justify-between text-sm">
+        <span><strong>${t.passed ? 'PASS' : 'FAIL'}</strong>: ${t.name} ${t.error ? '(' + t.error + ')' : ''}</span>
+        <span class="text-xs text-slate-500">${t.ms} ms</span>
+      </div>
+    `).join('');
+  </script>
+</body>
+</html>

@@ -1,4 +1,12 @@
-// ai-engine.js — Modular 7-Agent AI Workflow & Matching Engine (Simulated / Extensible)
+// ai-engine.js — Modular 7-Agent AI Workflow & Weighted Matching Engine (Demonstration Mode)
+
+const MATCH_WEIGHTS = {
+  image: 35,
+  description: 25,
+  category: 15,
+  location: 15,
+  datetime: 10
+};
 
 const AIEngine = {
   logAgent(db, agentName, action) {
@@ -49,7 +57,60 @@ const AIEngine = {
     this.logAgent(db, 'Image Intelligence Agent', `Analyzed ${type} image — detected color "${detectedColor}" & category "${item.category}"`);
   },
 
-  // Agent 4: Matching Agent
+  // Agent 4: Weighted Matching Agent (Image 35%, Description 25%, Category 15%, Location 15%, Date/Time 10%)
+  calculateMatchScore(lost, found, weights = MATCH_WEIGHTS) {
+    let score = 0;
+    const reasons = [];
+
+    // 1. Image similarity (35%)
+    const lostColors = new Set((lost.aiTags || []).filter(t => ['black','white','silver','grey','brown','blue','red','teal','green','gold'].includes(t)));
+    const foundColors = new Set((found.aiTags || []).filter(t => ['black','white','silver','grey','brown','blue','red','teal','green','gold'].includes(t)));
+    const colorOverlap = [...lostColors].filter(c => foundColors.has(c));
+    if (colorOverlap.length > 0) {
+      score += weights.image;
+      reasons.push(`Similar visual characteristics & color (${colorOverlap.join(', ')})`);
+    } else if (lost.category === found.category) {
+      score += Math.round(weights.image * 0.5);
+    }
+
+    // 2. Description similarity (25%)
+    const lostTags = new Set(lost.aiTags || []);
+    const foundTags = new Set(found.aiTags || []);
+    const overlap = [...lostTags].filter(t => foundTags.has(t));
+    if (overlap.length > 0) {
+      const descScore = Math.min(weights.description, Math.round((overlap.length / Math.max(2, lostTags.size)) * weights.description * 1.5));
+      score += descScore;
+      reasons.push(`Matching attributes: ${overlap.slice(0, 4).join(', ')}`);
+    }
+
+    // 3. Item category (15%)
+    if (lost.category === found.category) {
+      score += weights.category;
+      reasons.push(`Same category: ${lost.category}`);
+    }
+
+    // 4. Location proximity (15%)
+    if (lost.lostLocation === found.foundLocation) {
+      score += weights.location;
+      reasons.push(`Reported at the same campus location: ${lost.lostLocation}`);
+    } else {
+      score += Math.round(weights.location * 0.3);
+    }
+
+    // 5. Date & time similarity (10%)
+    const d1 = new Date(lost.lostDate);
+    const d2 = new Date(found.foundDate);
+    const diffDays = Math.abs((d2 - d1) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 1) {
+      score += weights.datetime;
+      reasons.push('Reported within a similar time period (24h)');
+    } else if (diffDays <= 4) {
+      score += Math.round(weights.datetime * 0.5);
+    }
+
+    return { score: Math.min(99, Math.max(5, Math.round(score))), reasons };
+  },
+
   runMatchingAgent(db) {
     const newMatches = [];
     for (const lost of db.lost_items) {
@@ -60,46 +121,7 @@ const AIEngine = {
         const alreadyMatched = db.ai_matches.some(m => m.lostItemId === lost.id && m.foundItemId === found.id);
         if (alreadyMatched) continue;
 
-        let score = 0;
-        const reasons = [];
-
-        // 1. Category match (30 pts)
-        if (lost.category === found.category) {
-          score += 30;
-          reasons.push(`Same category: ${lost.category}`);
-        }
-
-        // 2. Tag / Text / Visual similarity (35 pts)
-        const lostTags = new Set(lost.aiTags || []);
-        const foundTags = new Set(found.aiTags || []);
-        const overlap = [...lostTags].filter(t => foundTags.has(t));
-        if (overlap.length > 0) {
-          const tagScore = Math.min(35, overlap.length * 10);
-          score += tagScore;
-          reasons.push(`Matching visual & text attributes: ${overlap.slice(0, 4).join(', ')}`);
-        }
-
-        // 3. Location proximity (20 pts)
-        if (lost.lostLocation === found.foundLocation) {
-          score += 20;
-          reasons.push(`Reported at the same campus location: ${lost.lostLocation}`);
-        } else {
-          score += 6;
-        }
-
-        // 4. Date proximity (15 pts)
-        const d1 = new Date(lost.lostDate);
-        const d2 = new Date(found.foundDate);
-        const diffDays = Math.abs((d2 - d1) / (1000 * 60 * 60 * 24));
-        if (diffDays <= 1) {
-          score += 15;
-          reasons.push('Reported within 24 hours of each other');
-        } else if (diffDays <= 4) {
-          score += 8;
-          reasons.push('Reported within a few days of each other');
-        }
-
-        score = Math.min(99, Math.max(10, score));
+        const { score, reasons } = this.calculateMatchScore(lost, found);
         if (score >= 55) {
           const level = score >= 85 ? 'High' : score >= 60 ? 'Medium' : 'Low';
           const match = {
@@ -226,6 +248,42 @@ const AIEngine = {
     if (lost) {
       this.runNotificationAgent(db, lost.userId, 'Item Successfully Recovered!', `"${lost.itemName}" has been handed over and marked as Successfully Recovered.`, 'success');
     }
+  },
+
+  // Duplicate Report Detection
+  detectDuplicateReport(db, type, candidate) {
+    const list = type === 'lost' ? db.lost_items : db.found_items;
+    const candKeywords = new Set(this.extractKeywords(`${candidate.itemName || ''} ${candidate.description || candidate.visualDescription || ''}`));
+    return list.filter(existing => {
+      if (existing.category !== candidate.category) return false;
+      const exKeywords = new Set(existing.aiTags || this.extractKeywords(existing.description || existing.visualDescription || ''));
+      const overlap = [...candKeywords].filter(k => exKeywords.has(k));
+      return overlap.length >= 2;
+    });
+  },
+
+  // Lost Item Priority System
+  calculatePriority(item) {
+    const highUrgencyCats = new Set(['ID Cards', 'Wallets', 'Keys', 'Electronics']);
+    const daysElapsed = Math.max(0, Math.floor((Date.now() - new Date(item.createdAt || item.lostDate).getTime()) / (1000 * 60 * 60 * 24)));
+    let score = highUrgencyCats.has(item.category) ? 70 : 40;
+    score += Math.min(25, daysElapsed * 5);
+    return { score, level: score >= 80 ? 'High' : score >= 55 ? 'Medium' : 'Normal' };
+  },
+
+  // Smart Recovery Recommendations
+  getRecoveryRecommendation(status) {
+    const recs = {
+      'Report Submitted': 'AI agents are indexing your report.',
+      'AI Analysis in Progress': 'Image & text attributes are being matched against found items.',
+      'Potential Match Found': 'Start ownership verification to claim this item.',
+      'Ownership Verification Pending': 'Complete the verification questions.',
+      'Verification Successful': 'Contact Campus Security at Student Union Desk.',
+      'Awaiting Collection': 'Bring your Student/Photo ID to Student Union Desk to collect.',
+      'Under Admin Review': 'An administrator is reviewing your verification answers.',
+      'Successfully Recovered': 'Item recovered. No further action needed.'
+    };
+    return recs[status] || 'Check My Reports for updates.';
   },
 
   // Standout Feature: AI Detective Chatbot parser
